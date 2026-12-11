@@ -2,6 +2,8 @@
 
 A kanban board for one developer. Every action is on the keyboard, columns have WIP limits, cards show how long they have been in progress, and a card can block another.
 
+**Live:** https://thiraphat-ps-dev.github.io/flow-board/
+
 One HTML file. No build step, no dependencies, no account, no network requests. The board is saved in your browser.
 
 ## What it does
