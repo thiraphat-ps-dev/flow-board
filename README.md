@@ -13,7 +13,18 @@ One HTML file. No build step, no dependencies, no account, no network requests. 
 - **Flow.** A card's clock starts when it first enters an in-progress column and stops at Done. The Flow view shows median cycle time, the time 85% of cards finish within, cards finished per day for two weeks, and the work in progress sorted by age, with anything older than that 85% mark in red.
 - **Cards that block cards.** Press `b` and pick the card that has to finish first. Blocked cards get a red edge and say what they wait on, the blocker says what it holds up, and loops are refused. "Ready only" hides everything that is blocked. A blocker stops counting once it reaches Done.
 - **Made for development work.** Notes are Markdown: headings, lists, code blocks, links, and checklists you can tick on the card. `#12` links to another card. A GitHub pull request or issue link shows on the card as `PR #128`. `#bug` in a new card's title becomes a label. The board exports as Markdown.
+- **A board file in your repository.** In Chrome or Edge, "Save this board to a file" keeps the board in a file you pick, such as `BOARD.md` next to your code. Every change is written to it, so the board is committed, reviewed and pulled with the project.
 - **Several boards**, with JSON backup and import.
+
+## The board file
+
+The file is Markdown: the columns and cards as a list anyone can read on GitHub, then a comment that holds the data, one card per line so a diff shows which cards changed.
+
+- The app reads only the data comment. The list above it is rewritten on every save, so edit the board in the app, not in the list.
+- When the file changes outside the page (a `git pull`, another tab), the page loads it the next time it gets focus, and Undo takes that back.
+- After the browser restarts it may need your permission again: a "Reconnect" button appears next to the save status.
+- If the file loses its data (a merge conflict, for example) the page leaves it alone and says so. Fix the file, or choose to overwrite it with the board on screen.
+- Two people changing the same file get an ordinary Git conflict in the data lines. The app does not merge boards.
 
 ## Shortcuts
 
@@ -38,7 +49,8 @@ Click a column's name to rename it, set its WIP limit, move it, or say whether i
 
 ## Limits
 
-- One person, one browser. The board lives in this browser's local storage: it does not sync between devices, and clearing site data removes it. Download a backup from the command palette if the board matters.
+- One person at a time. Without a board file, the board lives only in this browser's local storage: it does not sync between devices, and clearing site data removes it. Save it to a file or download a backup if the board matters.
+- The board file needs the File System Access API, which Chrome and Edge have and Firefox and Safari do not. There the commands are hidden and the board stays in the browser.
 - No due dates, assignees, attachments or comments.
 - Undo covers the last 80 changes and is lost when the page reloads.
 - The Markdown is a small subset: no tables, images or nested lists.
@@ -46,7 +58,7 @@ Click a column's name to rename it, set its WIP limit, move it, or say whether i
 
 ## Privacy
 
-The page has a Content-Security-Policy of `default-src 'none'`, which blocks every network request it could make. Your board never leaves the browser unless you export it.
+The page has a Content-Security-Policy of `default-src 'none'`, which blocks every network request it could make. Your board never leaves your machine: it goes to the browser's storage, and to a file only if you pick one.
 
 ## Run it
 

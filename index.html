@@ -156,6 +156,7 @@
   <button id="ready" type="button" aria-pressed="false" title="Hide cards that are blocked (r)">Ready only</button>
   <span class="grow"></span>
   <span class="hint wide" id="saved"></span>
+  <button id="b-file" type="button" hidden></button>
   <button id="b-flow" type="button" title="Cycle time and aging work (g)">Flow</button>
   <button id="b-cmd" type="button" title="Command palette">Commands <kbd id="modk">Ctrl K</kbd></button>
   <button id="b-help" type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
@@ -487,6 +488,20 @@ const FB = (() => {
     }
     return out.join('\n');
   }
+  // A board file is Markdown anyone can read, followed by the data the app loads
+  // back, one card per line so that a diff shows which cards changed.
+  const FILE_NOTE = '<!-- Written by Flow Board. Change the board in the app: the list above is rewritten on every save, and only the data below is read back. -->';
+  function toFile(b) {
+    const j = v => JSON.stringify(v).replace(/-->/g, '--\\u003e');
+    const meta = { id: b.id, name: b.name, nextNum: b.nextNum, staleDays: b.staleDays, created: b.created };
+    const rows = (key, list) => '"' + key + '":[' + (list.length ? '\n' + list.map(j).join(',\n') + '\n' : '') + ']';
+    return toMarkdown(b) + '\n' + FILE_NOTE + '\n\n<!-- flow-board:data\n{"v":1,"board":' + j(meta).slice(0, -1) + ',\n' + rows('columns', b.columns) + ',\n' + rows('cards', b.cards) + '}}\n-->\n';
+  }
+  function fromFile(text, now) {
+    const m = /<!-- flow-board:data\r?\n([\s\S]*?)\r?\n-->/.exec(String(text));
+    if (!m) return null;
+    try { const d = JSON.parse(m[1]); return d && d.v === 1 ? cleanBoard(d.board, now) : null; } catch (e) { return null; }
+  }
   function matches(b, card, words, readyOnly) {
     if (readyOnly && openBlockers(b, card).length) return false;
     if (!words.length) return true;
@@ -530,7 +545,7 @@ const FB = (() => {
     return b;
   }
 
-  return { DAY, cleanBoard, newBoard, addCard, moveCard, deleteCard, openBlockers, blocks, wouldCycle, addBlocker, wip, age, dur, flow, inline, parseMd, checklist, toggleCheck, refs, toMarkdown, matches, splitTitle, sample, colOf, kindOf, isDone, cardById, inCol, rid };
+  return { DAY, cleanBoard, toFile, fromFile, newBoard, addCard, moveCard, deleteCard, openBlockers, blocks, wouldCycle, addBlocker, wip, age, dur, flow, inline, parseMd, checklist, toggleCheck, refs, toMarkdown, matches, splitTitle, sample, colOf, kindOf, isDone, cardById, inCol, rid };
 })();
 if (typeof module !== 'undefined') module.exports = FB;
 
@@ -557,6 +572,7 @@ if (typeof document !== 'undefined') (() => {
 
   // ---------- state ----------
   let store, memoryOnly = false;
+  const links = new Map(); // board id -> { handle, name, ok, at, text, timer, busy }
   const ui = { sel: null, selCol: null, query: '', ready: false, adding: null, detail: null, editing: false };
   const undoStack = [];
   function load() {
@@ -572,7 +588,13 @@ if (typeof document !== 'undefined') (() => {
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(store)); memoryOnly = false; } catch (e) { memoryOnly = true; }
-    $('saved').textContent = memoryOnly ? 'Not saved: this browser blocks storage' : 'Saved in this browser';
+    status(); scheduleFiles();
+  }
+  function status() {
+    const l = links.get(board().id);
+    $('saved').textContent = l && l.ok ? 'Saved to ' + l.name : memoryOnly ? 'Not saved: this browser blocks storage' : 'Saved in this browser';
+    $('b-file').hidden = !(l && !l.ok);
+    if (l && !l.ok) { $('b-file').textContent = (l.bad ? 'Overwrite ' : 'Reconnect ') + l.name; $('b-file').title = l.bad ? l.name + ' has no board data in it. Fix the file, or press this to write the board shown here over it.' : 'The browser needs your permission again to save to ' + l.name; }
   }
   const board = () => store.boards.find(b => b.id === store.current) || store.boards[0];
   function commit(fn) {
@@ -1040,6 +1062,141 @@ if (typeof document !== 'undefined') (() => {
     r.readAsText(f);
   });
 
+  // ---------- board file ----------
+  // In browsers with the File System Access API (Chrome, Edge) a board can live in a
+  // file you pick, such as BOARD.md in a repository. The browser copy stays as well.
+  const canFile = () => typeof window.showSaveFilePicker === 'function' && typeof window.showOpenFilePicker === 'function' && typeof indexedDB !== 'undefined';
+  const FILE_TYPES = [{ description: 'Flow Board file', accept: { 'text/markdown': ['.md'] } }];
+  function idb(mode, fn) {
+    return new Promise((res, rej) => {
+      const open = indexedDB.open('flow-board', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('files');
+      open.onerror = () => rej(open.error);
+      open.onsuccess = () => {
+        const db = open.result, tx = db.transaction('files', mode), rq = fn(tx.objectStore('files'));
+        tx.oncomplete = () => { db.close(); res(rq && rq.result); };
+        tx.onerror = tx.onabort = () => { db.close(); rej(tx.error); };
+      };
+    });
+  }
+  const remember = (id, l) => idb('readwrite', st => st.put({ handle: l.handle, name: l.name, at: l.at }, id)).catch(() => {});
+  const forget = id => idb('readwrite', st => st.delete(id)).catch(() => {});
+  function scheduleFiles() {
+    for (const [id, l] of links) {
+      if (!l.ok) continue;
+      clearTimeout(l.timer);
+      l.timer = setTimeout(() => { l.timer = null; writeFile(id); }, 300);
+    }
+  }
+  function writeFile(id) {
+    const l = links.get(id);
+    if (!l || !l.ok) return Promise.resolve();
+    l.busy = (l.busy || Promise.resolve()).then(async () => {
+      const b = store.boards.find(x => x.id === id);
+      if (!b || links.get(id) !== l || !l.ok) return;
+      const text = FB.toFile(b);
+      if (text === l.text) return;
+      try {
+        const w = await l.handle.createWritable();
+        await w.write(text); await w.close();
+        l.text = text; l.at = (await l.handle.getFile()).lastModified;
+        remember(id, l);
+      } catch (e) { l.ok = false; toast('Could not save to ' + l.name); }
+      status();
+    });
+    return l.busy;
+  }
+  // The file wins when something else changed it since this page last wrote it
+  // (git pull, another tab). Otherwise the board in the page is written out.
+  async function syncFile(id) {
+    const l = links.get(id);
+    if (!l || !l.ok || l.timer) return;
+    await l.busy;
+    let f;
+    try { f = await l.handle.getFile(); } catch (e) { l.ok = false; status(); toast(l.name + ' is gone. Save the board to a file again from Commands.'); return; }
+    if (f.lastModified === l.at) return writeFile(id);
+    const text = await f.text();
+    l.at = f.lastModified;
+    if (text === l.text) return;
+    const nb = FB.fromFile(text, Date.now());
+    if (!nb) { toast(l.name + ' has no board data in it any more, so it was left alone'); l.ok = false; l.bad = true; status(); return; }
+    nb.id = id;
+    const i = store.boards.findIndex(x => x.id === id);
+    if (i < 0) return;
+    if (JSON.stringify(nb) !== JSON.stringify(store.boards[i])) {
+      undoStack.push(JSON.stringify(store));
+      store.boards[i] = nb;
+      if (store.current === id) { if (!FB.cardById(nb, ui.sel)) ui.sel = null; if (ui.detail != null && !FB.cardById(nb, ui.detail)) closeDetail(); }
+      l.text = text;
+      save(); render();
+      if (ui.detail != null && store.current === id) renderDetail();
+      toast('Loaded changes from ' + l.name, true);
+    } else { l.text = text; remember(id, l); }
+  }
+  async function linkFile(id, handle, fileWins) {
+    let ok = false;
+    try { ok = (await handle.requestPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) {}
+    const l = { handle, name: handle.name, ok, at: fileWins ? -1 : null, text: null, timer: null, busy: null };
+    links.set(id, l);
+    if (ok && !fileWins) { try { l.at = (await handle.getFile()).lastModified; } catch (e) {} }
+    await remember(id, l);
+    status();
+    if (ok) await syncFile(id);
+    return ok;
+  }
+  async function saveToFile() {
+    const b = board();
+    let handle;
+    try { handle = await window.showSaveFilePicker({ suggestedName: 'BOARD.md', types: FILE_TYPES }); } catch (e) { return; }
+    if (await linkFile(b.id, handle, false)) toast('Saving this board to ' + handle.name + ' from now on');
+  }
+  async function openFromFile() {
+    let handle, text;
+    try { [handle] = await window.showOpenFilePicker({ types: FILE_TYPES }); text = await (await handle.getFile()).text(); } catch (e) { return; }
+    const nb = FB.fromFile(text, Date.now());
+    if (!nb) return toast('That file has no Flow Board data in it');
+    commit(() => {
+      const i = store.boards.findIndex(x => x.id === nb.id);
+      if (i >= 0) store.boards[i] = nb; else store.boards.push(nb);
+      store.current = nb.id;
+    });
+    ui.sel = null; ui.selCol = null; render();
+    await linkFile(nb.id, handle, false);
+    toast('Opened ' + handle.name + '. Changes are saved back to it.', true);
+  }
+  function unlinkFile() {
+    const id = board().id, l = links.get(id);
+    if (!l) return;
+    clearTimeout(l.timer); links.delete(id); forget(id); status();
+    toast('Stopped saving to ' + l.name + '. The file stays as it is.');
+  }
+  async function reconnect() {
+    const id = board().id, l = links.get(id);
+    if (!l) return;
+    try { l.ok = (await l.handle.requestPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) { l.ok = false; }
+    l.bad = false;
+    status();
+    if (l.ok) await syncFile(id);
+  }
+  async function restoreLinks() {
+    if (typeof indexedDB === 'undefined') return;
+    let keys = [], vals = [];
+    try { keys = await idb('readonly', st => st.getAllKeys()); vals = await idb('readonly', st => st.getAll()); } catch (e) { return; }
+    for (let i = 0; i < keys.length; i++) {
+      const v = vals[i];
+      if (!v || !v.handle || !store.boards.some(b => b.id === keys[i])) continue;
+      let ok = false;
+      try { ok = (await v.handle.queryPermission({ mode: 'readwrite' })) === 'granted'; } catch (e) {}
+      links.set(keys[i], { handle: v.handle, name: v.name || v.handle.name, ok, at: v.at, text: null, timer: null, busy: null });
+    }
+    status();
+    for (const id of links.keys()) await syncFile(id);
+  }
+  $('b-file').addEventListener('click', reconnect);
+  const syncAll = () => { if (document.visibilityState === 'visible') for (const id of links.keys()) syncFile(id); };
+  window.addEventListener('focus', syncAll);
+  document.addEventListener('visibilitychange', syncAll);
+
   // ---------- command palette ----------
   let pal = { mode: 'all', target: null, items: [], i: 0 };
   function commands() {
@@ -1054,6 +1211,13 @@ if (typeof document !== 'undefined') (() => {
     add('Download board as Markdown', '', () => download(slug(b.name) + '.md', FB.toMarkdown(board()), 'text/markdown'));
     add('Download backup (JSON, all boards)', '', () => download('flow-board-backup.json', JSON.stringify(store, null, 2), 'application/json'));
     add('Import backup…', '', () => $('file').click());
+    if (canFile()) {
+      const l = links.get(b.id);
+      if (l && !l.ok) add((l.bad ? 'Overwrite ' : 'Reconnect ') + l.name, '', reconnect);
+      if (l) add('Stop saving to ' + l.name, '', unlinkFile);
+      else add('Save this board to a file… (BOARD.md in your project)', '', saveToFile);
+      add('Open a board file…', '', openFromFile);
+    }
     add('Add column', '', async () => { const name = await ask('New column', '', 'New column', 'Add'); if (name) commit(bd => { bd.columns.splice(Math.max(0, bd.columns.length - 1), 0, { id: 'c' + FB.rid(), name, wip: null, kind: 'doing' }); }); });
     add('Column settings: ' + (b.columns.find(c => c.id === ui.selCol) || b.columns[0]).name, '', () => openColumn(ui.selCol));
     add('Days before in-progress work counts as stale: ' + b.staleDays, '', async () => { const v = await ask('Stale after', 'Cards in an in-progress column longer than this many days get an amber age.', String(b.staleDays), 'Save'); const n = parseInt(v, 10); if (n > 0) commit(bd => { bd.staleDays = n; }); });
@@ -1106,7 +1270,7 @@ if (typeof document !== 'undefined') (() => {
   ui.selCol = (first.columns.find(c => c.kind === 'doing') || first.columns[0]).id;
   const startList = FB.inCol(first, ui.selCol);
   ui.sel = startList.length ? startList[0].id : null;
-  save(); render();
+  save(); render(); restoreLinks();
   if (store.sample) { delete store.sample; save(); toast('This is a sample board. Press ? for the shortcuts, or open Commands to start a new board.'); }
   setInterval(() => { if (!document.querySelector('dialog[open]') && !ui.adding && dragId == null && document.activeElement !== $('q')) render(); }, 10 * 60 * 1000);
 })();
