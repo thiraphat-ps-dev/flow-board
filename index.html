@@ -255,6 +255,57 @@ const FB = (() => {
       { id: 'c' + rid(), name: 'Review', wip: 3, kind: 'doing' },
       { id: 'c' + rid(), name: 'Done', wip: null, kind: 'done' }] };
   }
+  // Anything read from a file or from storage goes through here: it returns a board
+  // every other function can trust, or null when there is nothing usable.
+  function cleanBoard(raw, now) {
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.columns) || !Array.isArray(raw.cards)) return null;
+    const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+    const str = (v, d) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : d);
+    const colIds = new Set(), columns = [];
+    for (const c of raw.columns) {
+      if (!c || typeof c !== 'object') continue;
+      let id = str(c.id, '');
+      if (!id || colIds.has(id)) id = 'c' + rid();
+      colIds.add(id);
+      const wipN = Math.floor(num(c.wip, 0));
+      columns.push({ id, name: str(c.name, '').trim() || 'Column', wip: wipN > 0 ? wipN : null, kind: ['todo', 'doing', 'done'].includes(c.kind) ? c.kind : 'todo', _from: c.id });
+    }
+    if (!columns.length) return null;
+    const cards = [], ids = new Set();
+    let max = 0;
+    for (const c of raw.cards) if (c && typeof c === 'object' && Number.isInteger(c.id) && c.id > max) max = c.id;
+    for (const c of raw.cards) {
+      if (!c || typeof c !== 'object') continue;
+      const title = str(c.title, '').trim();
+      if (!title) continue;
+      let id = Number.isInteger(c.id) && c.id > 0 && !ids.has(c.id) ? c.id : ++max;
+      ids.add(id);
+      const col = columns.find(x => x._from === c.col) || columns[0];
+      const created = num(c.created, now), entered = num(c.entered, created);
+      const started = c.started == null ? null : num(c.started, null);
+      const done = col.kind === 'done' ? num(c.done, entered) : null;
+      cards.push({ id, col: col.id, title, body: str(c.body, ''),
+        labels: Array.isArray(c.labels) ? [...new Set(c.labels.filter(l => typeof l === 'string' && l.trim()).map(l => l.trim().toLowerCase()))] : [],
+        blockedBy: Array.isArray(c.blockedBy) ? c.blockedBy.filter(Number.isInteger) : [],
+        created, entered, started, done,
+        log: Array.isArray(c.log) ? c.log.filter(l => l && typeof l === 'object' && typeof l.at === 'number').map(l => ({ col: str(l.col, ''), at: l.at })) : [] });
+    }
+    for (const c of cards) c.blockedBy = [...new Set(c.blockedBy)].filter(x => x !== c.id && ids.has(x));
+    for (const c of columns) delete c._from;
+    const b = { id: str(raw.id, '') || 'b' + rid(), name: str(raw.name, '').trim() || 'Board', nextNum: Math.max(max + 1, Math.floor(num(raw.nextNum, 1))), staleDays: Math.floor(num(raw.staleDays, 0)) > 0 ? Math.floor(raw.staleDays) : 5, created: num(raw.created, now), cards: [], columns };
+    // Drop any blocker link that would close a loop.
+    for (const c of cards) {
+      const want = c.blockedBy;
+      c.blockedBy = [];
+      b.cards.push(c);
+      c._want = want;
+    }
+    for (const c of b.cards) {
+      for (const x of c._want) if (!wouldCycle(b, c.id, x)) c.blockedBy.push(x);
+      delete c._want;
+    }
+    return b;
+  }
   const colOf = (b, card) => b.columns.find(c => c.id === card.col);
   const kindOf = (b, card) => (colOf(b, card) || {}).kind || 'todo';
   const isDone = (b, card) => kindOf(b, card) === 'done';
@@ -479,7 +530,7 @@ const FB = (() => {
     return b;
   }
 
-  return { DAY, newBoard, addCard, moveCard, deleteCard, openBlockers, blocks, wouldCycle, addBlocker, wip, age, dur, flow, inline, parseMd, checklist, toggleCheck, refs, toMarkdown, matches, splitTitle, sample, colOf, kindOf, isDone, cardById, inCol, rid };
+  return { DAY, cleanBoard, newBoard, addCard, moveCard, deleteCard, openBlockers, blocks, wouldCycle, addBlocker, wip, age, dur, flow, inline, parseMd, checklist, toggleCheck, refs, toMarkdown, matches, splitTitle, sample, colOf, kindOf, isDone, cardById, inCol, rid };
 })();
 if (typeof module !== 'undefined') module.exports = FB;
 
@@ -511,7 +562,10 @@ if (typeof document !== 'undefined') (() => {
   function load() {
     try {
       const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
-      if (raw && raw.v === 1 && Array.isArray(raw.boards) && raw.boards.length) return raw;
+      if (raw && raw.v === 1 && Array.isArray(raw.boards)) {
+        const boards = raw.boards.map(b => FB.cleanBoard(b, Date.now())).filter(Boolean);
+        if (boards.length) return { v: 1, boards, current: boards.some(b => b.id === raw.current) ? raw.current : boards[0].id };
+      }
     } catch (e) { memoryOnly = true; }
     const b = FB.sample(Date.now());
     return { v: 1, boards: [b], current: b.id, sample: true };
@@ -967,9 +1021,18 @@ if (typeof document !== 'undefined') (() => {
     r.onload = () => {
       try {
         const data = JSON.parse(r.result);
-        const boards = (data && data.v === 1 && Array.isArray(data.boards) ? data.boards : [data]).filter(b => b && Array.isArray(b.columns) && Array.isArray(b.cards) && b.columns.length);
+        const boards = (data && data.v === 1 && Array.isArray(data.boards) ? data.boards : [data]).map(b => FB.cleanBoard(b, Date.now())).filter(Boolean);
         if (!boards.length) throw new Error('no boards');
-        commit(() => { for (const b of boards) { b.id = 'b' + FB.rid(); b.name = String(b.name || 'Imported board'); store.boards.push(b); } store.current = boards[0].id; });
+        commit(() => {
+          for (const b of boards) {
+            b.id = 'b' + FB.rid();
+            const base = b.name; let n = 0;
+            while (store.boards.some(x => x.name === b.name)) b.name = base + (++n === 1 ? ' (imported)' : ' (imported ' + n + ')');
+            store.boards.push(b);
+          }
+          store.current = boards[0].id;
+        });
+        ui.sel = null; ui.selCol = null; render();
         toast('Imported ' + boards.length + ' board' + (boards.length === 1 ? '' : 's'), true);
       } catch (err) { toast('That file is not a Flow Board backup'); }
       e.target.value = '';
