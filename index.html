@@ -1,0 +1,1052 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Flow Board: a keyboard-first kanban board in one HTML file</title>
+<meta name="description" content="A kanban board for one developer: every action on the keyboard, WIP limits, card ages and cycle time, cards that block each other, Markdown with checklists. One HTML file, saved in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23257de0'/%3E%3Crect x='7' y='8' width='5' height='16' rx='2' fill='%23fff'/%3E%3Crect x='14' y='8' width='5' height='10' rx='2' fill='%23fff'/%3E%3Crect x='21' y='8' width='5' height='13' rx='2' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f6f6f4; --surface-1: #ffffff; --surface-2: #f1f1ee; --border: #e3e3e0;
+    --text-primary: #191919; --text-secondary: #666666; --accent: #257de0;
+    --bad: #b3261e; --bad-bg: #fdecea; --good: #0b6b2a; --good-bg: #e7f5ea; --warn: #8a5a00; --warn-bg: #fff4d6;
+    --lab-l: 34%; --shadow: 0 10px 30px #0000002e;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #111111; --surface-1: #191919; --surface-2: #222222; --border: #2e2e2e;
+      --text-primary: #f2f2f2; --text-secondary: #a3a3a3; --accent: #5aa2f0;
+      --bad: #ff8a80; --bad-bg: #3a1a18; --good: #7ddc95; --good-bg: #15301c; --warn: #ffcc4d; --warn-bg: #3a2f10;
+      --lab-l: 74%; --shadow: 0 10px 30px #000000a0;
+    }
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--page); color: var(--text-primary); font: 14px/1.45 var(--sans); display: flex; flex-direction: column; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 5px 11px; cursor: pointer; }
+  button:hover { background: var(--surface-2); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button[aria-pressed="true"] { background: var(--text-primary); color: var(--page); border-color: var(--text-primary); }
+  input, select, textarea { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 5px 9px; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  kbd { font: 11.5px var(--mono); padding: 1px 5px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; background: var(--surface-1); white-space: nowrap; }
+  code { font: 12.5px var(--mono); background: var(--surface-2); border-radius: 4px; padding: 1px 4px; }
+
+  .top { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface-1); flex-wrap: wrap; }
+  .brand { font-weight: 700; font-size: 16px; letter-spacing: -.01em; margin-right: 4px; }
+  .brand span { color: var(--accent); }
+  #board { max-width: 200px; font-weight: 600; }
+  #q { width: 200px; }
+  .grow { flex: 1; }
+  .hint { color: var(--text-secondary); font-size: 12.5px; }
+
+  .cols { flex: 1; display: flex; gap: 12px; padding: 14px 16px 18px; overflow-x: auto; align-items: flex-start; scroll-snap-type: x proximity; }
+  .col { flex: none; width: 292px; max-height: 100%; display: flex; flex-direction: column; background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; scroll-snap-align: start; }
+  .col.cur { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+  .col.over { border-color: var(--bad); }
+  .colhead { display: flex; align-items: center; gap: 8px; padding: 9px 10px 6px 12px; }
+  .colname { font-weight: 600; border: 0; background: none; padding: 2px 4px; margin-left: -4px; border-radius: 6px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .colname:hover { background: var(--surface-1); }
+  .num { font: 12px var(--mono); color: var(--text-secondary); margin-left: auto; padding: 1px 7px; border-radius: 999px; background: var(--surface-1); white-space: nowrap; }
+  .col.over .num { background: var(--bad-bg); color: var(--bad); font-weight: 700; }
+  .col.full .num { background: var(--warn-bg); color: var(--warn); }
+  .list { flex: 1; overflow-y: auto; padding: 4px 8px; display: flex; flex-direction: column; gap: 7px; min-height: 34px; }
+  .list.drop { background: color-mix(in srgb, var(--accent) 8%, transparent); border-radius: 8px; }
+  .mark { height: 3px; border-radius: 2px; background: var(--accent); margin: -2px 0; flex: none; }
+  .none { color: var(--text-secondary); font-size: 12.5px; text-align: center; padding: 8px 0; }
+  .add { margin: 4px 8px 8px; border: 1px dashed var(--border); background: none; color: var(--text-secondary); text-align: left; }
+  .addbox { margin: 4px 8px 8px; }
+  .addbox input { width: 100%; }
+  .addbox .hint { display: block; margin-top: 4px; }
+
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px 9px; cursor: pointer; outline: 0; }
+  .card.sel { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent); }
+  .card.blocked { border-left: 3px solid var(--bad); }
+  .card.dragging { opacity: .4; }
+  .card.isdone .title { color: var(--text-secondary); }
+  .cid { font: 11.5px var(--mono); color: var(--text-secondary); }
+  .title { display: block; margin-top: 1px; overflow-wrap: anywhere; }
+  .meta { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; align-items: center; }
+  .pill { font-size: 11.5px; line-height: 1; padding: 3px 7px; border-radius: 999px; background: var(--surface-2); color: var(--text-secondary); white-space: nowrap; text-decoration: none; }
+  a.pill:hover { color: var(--text-primary); }
+  .pill.bad { background: var(--bad-bg); color: var(--bad); font-weight: 600; }
+  .pill.warn { background: var(--warn-bg); color: var(--warn); }
+  .pill.good { background: var(--good-bg); color: var(--good); }
+  .lab { background: hsl(var(--h) 70% 50% / .16); color: hsl(var(--h) 65% var(--lab-l)); font-weight: 600; }
+
+  dialog { border: 1px solid var(--border); border-radius: 14px; background: var(--surface-1); color: var(--text-primary); padding: 0; box-shadow: var(--shadow); max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); }
+  dialog::backdrop { background: #00000059; }
+  .dbody { padding: 16px 18px 18px; overflow-y: auto; }
+  .dhead { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-bottom: 1px solid var(--border); }
+  .dhead h2 { font-size: 15px; margin: 0; }
+  .dhead .x { margin-left: auto; }
+  h3 { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); margin: 16px 0 6px; font-weight: 600; }
+
+  #detail { width: 640px; margin-right: 12px; height: calc(100vh - 24px); }
+  #detail[open] { display: flex; flex-direction: column; }
+  #d-title { width: 100%; font-size: 17px; font-weight: 600; }
+  #d-labels, #d-body { width: 100%; }
+  #d-body { min-height: 220px; font: 13px/1.5 var(--mono); resize: vertical; }
+  .md { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; min-height: 60px; overflow-wrap: anywhere; }
+  .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+  .md h4, .md h5, .md h6 { margin: 12px 0 4px; font-size: 14px; }
+  .md h4 { font-size: 16px; }
+  .md p { margin: 6px 0; }
+  .md ul, .md ol { margin: 6px 0; padding-left: 22px; }
+  .md li.task { list-style: none; margin-left: -20px; }
+  .md li.task input { margin: 0 6px 0 0; vertical-align: -1px; }
+  .md pre { font: 12.5px/1.45 var(--mono); background: var(--surface-2); border-radius: 8px; padding: 9px 11px; overflow-x: auto; margin: 6px 0; }
+  .md a { color: var(--accent); }
+  .md .empty { color: var(--text-secondary); }
+  .ref { font: 12px var(--mono); border: 1px solid var(--border); border-radius: 5px; padding: 0 4px; background: var(--surface-2); cursor: pointer; }
+  .links { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .links .pill button { border: 0; background: none; padding: 0 0 0 5px; color: inherit; }
+  .when { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; font-size: 13px; color: var(--text-secondary); margin: 0; }
+  .when dd { margin: 0; color: var(--text-primary); }
+  .rowx { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .danger { color: var(--bad); }
+
+  #palette { width: 560px; margin-top: 12vh; }
+  #p-input { width: 100%; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; padding: 13px 16px; font-size: 15px; outline: 0; }
+  #p-list { list-style: none; margin: 0; padding: 6px; max-height: 46vh; overflow-y: auto; }
+  #p-list li { padding: 7px 10px; border-radius: 8px; display: flex; gap: 10px; align-items: baseline; cursor: pointer; }
+  #p-list li[aria-selected="true"] { background: var(--surface-2); }
+  #p-list .k { margin-left: auto; color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
+
+  #help { width: 620px; } #flow { width: 680px; } #colset, #ask { width: 380px; }
+  .keys { display: grid; grid-template-columns: auto 1fr; gap: 7px 16px; margin: 0; align-items: baseline; }
+  .keys dt { white-space: nowrap; } .keys dd { margin: 0; color: var(--text-secondary); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+  .tile { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
+  .tile b { display: block; font-size: 22px; letter-spacing: -.01em; }
+  .tile span { font-size: 12px; color: var(--text-secondary); }
+  .bars { display: flex; align-items: flex-end; gap: 4px; height: 90px; margin-top: 24px; }
+  .bars div { flex: 1; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 2px; position: relative; }
+  .bars div.zero { background: var(--border); }
+  .bars div span { position: absolute; top: -16px; left: 0; right: 0; text-align: center; font-size: 10.5px; color: var(--text-secondary); }
+  .axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-secondary); margin-top: 3px; }
+  .aging { list-style: none; margin: 0; padding: 0; }
+  .aging li { display: grid; grid-template-columns: minmax(0, 1fr) 120px 60px; gap: 10px; align-items: center; padding: 5px 0; border-top: 1px solid var(--border); cursor: pointer; }
+  .aging .track { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+  .aging .fill { height: 100%; border-radius: 4px; background: var(--accent); }
+  .aging .late .fill { background: var(--bad); }
+  .aging .t { text-align: right; font: 12px var(--mono); }
+  .field { display: grid; gap: 4px; margin-bottom: 12px; }
+  .field span { font-size: 12px; color: var(--text-secondary); }
+  .field input, .field select { width: 100%; }
+
+  #toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); background: var(--text-primary); color: var(--page); padding: 8px 14px; border-radius: 10px; display: flex; gap: 12px; align-items: center; box-shadow: var(--shadow); max-width: calc(100vw - 24px); z-index: 10; }
+  #toast[hidden] { display: none; }
+  #toast button { background: none; border: 0; color: inherit; text-decoration: underline; padding: 0; }
+  @media (max-width: 640px) { #q { width: 130px; } .col { width: 82vw; } #detail { margin: auto; } .hint.wide { display: none; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">Flow <span>Board</span></div>
+  <select id="board" aria-label="Board"></select>
+  <input id="q" type="search" placeholder="Filter cards  /" aria-label="Filter cards" autocomplete="off" spellcheck="false">
+  <button id="ready" type="button" aria-pressed="false" title="Hide cards that are blocked (r)">Ready only</button>
+  <span class="grow"></span>
+  <span class="hint wide" id="saved"></span>
+  <button id="b-flow" type="button" title="Cycle time and aging work (g)">Flow</button>
+  <button id="b-cmd" type="button" title="Command palette">Commands <kbd id="modk">Ctrl K</kbd></button>
+  <button id="b-help" type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
+</header>
+<main class="cols" id="cols" aria-label="Board"></main>
+
+<dialog id="detail" aria-labelledby="d-id">
+  <div class="dhead"><h2 id="d-id"></h2><select id="d-col" aria-label="Column"></select><button class="x" id="d-close" type="button">Close <kbd>Esc</kbd></button></div>
+  <div class="dbody">
+    <input id="d-title" aria-label="Title" autocomplete="off">
+    <h3>Labels</h3>
+    <input id="d-labels" aria-label="Labels, separated by spaces" placeholder="bug ui api" autocomplete="off" spellcheck="false">
+    <h3 class="rowx">Notes <button id="d-edit" type="button">Edit <kbd>e</kbd></button></h3>
+    <div id="d-view" class="md"></div>
+    <textarea id="d-body" hidden aria-label="Notes in Markdown" spellcheck="false" placeholder="Markdown: **bold**, `code`, - [ ] checklist, links, #12 for another card"></textarea>
+    <h3>Blocked by</h3>
+    <div class="links" id="d-by"></div>
+    <h3>Blocks</h3>
+    <div class="links" id="d-blocks"></div>
+    <h3>Timeline</h3>
+    <dl class="when" id="d-when"></dl>
+    <h3>&nbsp;</h3>
+    <button id="d-del" type="button" class="danger">Delete card</button>
+  </div>
+</dialog>
+
+<dialog id="palette" aria-label="Command palette">
+  <input id="p-input" autocomplete="off" spellcheck="false" aria-label="Type a command or a card" aria-controls="p-list">
+  <ul id="p-list" role="listbox"></ul>
+</dialog>
+
+<dialog id="help" aria-labelledby="h-t">
+  <div class="dhead"><h2 id="h-t">Keyboard shortcuts</h2><button class="x" type="button" data-close>Close</button></div>
+  <div class="dbody">
+    <dl class="keys">
+      <dt><kbd>←</kbd> <kbd>↓</kbd> <kbd>↑</kbd> <kbd>→</kbd> or <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd></dt><dd>Move the selection</dd>
+      <dt><kbd>Shift</kbd> + the same keys</dt><dd>Move the card: to the next column, or up and down in its column</dd>
+      <dt><kbd>1</kbd> … <kbd>9</kbd></dt><dd>Jump to a column</dd>
+      <dt><kbd>n</kbd></dt><dd>New card in the current column. Keep typing: Enter adds another, Esc stops. <code>#bug</code> in the title becomes a label</dd>
+      <dt><kbd>Enter</kbd> / <kbd>e</kbd></dt><dd>Open the card / open it with the notes ready to edit</dd>
+      <dt><kbd>d</kbd></dt><dd>Move the card to Done</dd>
+      <dt><kbd>b</kbd></dt><dd>Pick a card that blocks this one</dd>
+      <dt><kbd>x</kbd> or <kbd>Delete</kbd></dt><dd>Delete the card (you can undo)</dd>
+      <dt><kbd>u</kbd></dt><dd>Undo</dd>
+      <dt><kbd>/</kbd></dt><dd>Filter cards by text, label or <code>#12</code></dd>
+      <dt><kbd>r</kbd></dt><dd>Show only cards that are ready (not blocked)</dd>
+      <dt><kbd>g</kbd></dt><dd>Flow: cycle time, throughput, aging work</dd>
+      <dt><kbd id="modk2">Ctrl K</kbd></dt><dd>Command palette: every action, boards, export, and jump to any card</dd>
+    </dl>
+    <p class="hint">Click a column name to rename it, set its WIP limit, or change whether it counts as waiting, in progress or done.</p>
+  </div>
+</dialog>
+
+<dialog id="flow" aria-labelledby="f-t">
+  <div class="dhead"><h2 id="f-t">Flow</h2><button class="x" type="button" data-close>Close</button></div>
+  <div class="dbody" id="f-body"></div>
+</dialog>
+
+<dialog id="colset" aria-labelledby="c-t">
+  <form method="dialog">
+    <div class="dhead"><h2 id="c-t">Column</h2></div>
+    <div class="dbody">
+      <label class="field"><span>Name</span><input id="c-name" autocomplete="off" required></label>
+      <label class="field"><span>WIP limit (leave empty for none)</span><input id="c-wip" type="number" min="1" max="99" inputmode="numeric"></label>
+      <label class="field"><span>Cards here are</span><select id="c-kind"><option value="todo">Waiting (not started)</option><option value="doing">In progress (the clock runs)</option><option value="done">Done</option></select></label>
+      <div class="rowx"><button value="save">Save</button><button value="left" type="submit">Move left</button><button value="right" type="submit">Move right</button><button value="delete" class="danger" id="c-del">Delete</button><button value="cancel" formnovalidate>Cancel</button></div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="ask" aria-labelledby="a-t">
+  <form method="dialog">
+    <div class="dhead"><h2 id="a-t"></h2></div>
+    <div class="dbody">
+      <p id="a-text" class="hint" style="margin-top:0"></p>
+      <input id="a-input" autocomplete="off" style="width:100%;margin-bottom:12px">
+      <div class="rowx"><button value="ok" id="a-ok">OK</button><button value="cancel" formnovalidate>Cancel</button></div>
+    </div>
+  </form>
+</dialog>
+
+<input type="file" id="file" accept="application/json,.json" hidden>
+<div id="toast" role="status" aria-live="polite" hidden><span id="t-text"></span><button id="t-undo" type="button">Undo</button></div>
+
+<script>
+/*core*/
+const FB = (() => {
+  'use strict';
+  const DAY = 864e5, HOUR = 36e5;
+  const rid = () => Math.random().toString(36).slice(2, 9);
+
+  function newBoard(name, now) {
+    return { id: 'b' + rid(), name, nextNum: 1, staleDays: 5, created: now, cards: [], columns: [
+      { id: 'c' + rid(), name: 'Backlog', wip: null, kind: 'todo' },
+      { id: 'c' + rid(), name: 'Next', wip: 5, kind: 'todo' },
+      { id: 'c' + rid(), name: 'Doing', wip: 2, kind: 'doing' },
+      { id: 'c' + rid(), name: 'Review', wip: 3, kind: 'doing' },
+      { id: 'c' + rid(), name: 'Done', wip: null, kind: 'done' }] };
+  }
+  const colOf = (b, card) => b.columns.find(c => c.id === card.col);
+  const kindOf = (b, card) => (colOf(b, card) || {}).kind || 'todo';
+  const isDone = (b, card) => kindOf(b, card) === 'done';
+  const cardById = (b, id) => b.cards.find(c => c.id === id);
+  const inCol = (b, colId) => b.cards.filter(c => c.col === colId);
+
+  // "Fix login #bug #ui" -> title "Fix login", labels [bug, ui]. "#12" stays: that is a card.
+  function splitTitle(raw) {
+    const labels = [];
+    const title = raw.replace(/(^|\s)#([A-Za-z][\w-]*)/g, (m, sp, l) => { if (!labels.includes(l.toLowerCase())) labels.push(l.toLowerCase()); return sp; }).replace(/\s+/g, ' ').trim();
+    return { title, labels };
+  }
+  function stamp(b, card, col, now) {
+    card.col = col.id; card.entered = now;
+    card.log.push({ col: col.id, at: now });
+    if (col.kind === 'doing' && card.started == null) card.started = now;
+    if (col.kind === 'done') { if (card.done == null) card.done = now; }
+    else card.done = null;
+    if (col.kind === 'todo' && card.done == null && !card.log.some(l => (b.columns.find(c => c.id === l.col) || {}).kind === 'doing')) card.started = null;
+  }
+  function addCard(b, colId, raw, now) {
+    const { title, labels } = splitTitle(raw);
+    if (!title) return null;
+    const col = b.columns.find(c => c.id === colId) || b.columns[0];
+    const card = { id: b.nextNum++, col: col.id, title, body: '', labels, blockedBy: [], created: now, entered: now, started: null, done: null, log: [] };
+    stamp(b, card, col, now);
+    b.cards.push(card);
+    return card;
+  }
+  // index counts the cards already in the target column, without the moved card.
+  function moveCard(b, id, colId, index, now) {
+    const card = cardById(b, id), col = b.columns.find(c => c.id === colId);
+    if (!card || !col) return false;
+    const from = card.col;
+    b.cards.splice(b.cards.indexOf(card), 1);
+    const there = inCol(b, colId);
+    if (index == null || index >= there.length) {
+      const last = there[there.length - 1];
+      b.cards.splice(last ? b.cards.indexOf(last) + 1 : b.cards.length, 0, card);
+    } else b.cards.splice(b.cards.indexOf(there[Math.max(0, index)]), 0, card);
+    if (from !== colId) stamp(b, card, col, now); else card.col = colId;
+    return true;
+  }
+  function deleteCard(b, id) {
+    b.cards = b.cards.filter(c => c.id !== id);
+    for (const c of b.cards) c.blockedBy = c.blockedBy.filter(x => x !== id);
+  }
+  const openBlockers = (b, card) => card.blockedBy.map(id => cardById(b, id)).filter(c => c && !isDone(b, c));
+  const blocks = (b, card) => b.cards.filter(c => c.blockedBy.includes(card.id));
+  // Would "id is blocked by blocker" close a loop?
+  function wouldCycle(b, id, blocker) {
+    const seen = new Set(), todo = [blocker];
+    while (todo.length) {
+      const cur = todo.pop();
+      if (cur === id) return true;
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      const c = cardById(b, cur);
+      if (c) todo.push(...c.blockedBy);
+    }
+    return false;
+  }
+  function addBlocker(b, id, blocker) {
+    const card = cardById(b, id);
+    if (!card || !cardById(b, blocker)) return 'missing';
+    if (id === blocker) return 'self';
+    if (card.blockedBy.includes(blocker)) return 'dup';
+    if (wouldCycle(b, id, blocker)) return 'cycle';
+    card.blockedBy.push(blocker);
+    return 'ok';
+  }
+  const wip = (b, col) => { const n = inCol(b, col.id).length; return { n, limit: col.wip, over: col.wip != null && n > col.wip, full: col.wip != null && n === col.wip }; };
+  const age = (card, now) => now - card.entered;
+  function dur(ms) {
+    if (ms == null) return '–';
+    if (ms < HOUR) return '<1h';
+    if (ms < 2 * DAY) return Math.round(ms / HOUR) + 'h';
+    const d = ms / DAY;
+    return (d < 10 ? Math.round(d * 10) / 10 : Math.round(d)) + 'd';
+  }
+  function flow(b, now) {
+    const done = b.cards.filter(c => c.done != null && isDone(b, c));
+    const cycles = done.map(c => c.done - (c.started != null ? c.started : c.created)).sort((x, y) => x - y);
+    const pct = p => cycles.length ? cycles[Math.min(cycles.length - 1, Math.max(0, Math.ceil(p * cycles.length) - 1))] : null;
+    const start = new Date(now).setHours(0, 0, 0, 0) - 13 * DAY;
+    const days = Array.from({ length: 14 }, (_, i) => ({ day: start + i * DAY, n: 0 }));
+    for (const c of done) { const i = Math.floor((c.done - start) / DAY); if (i >= 0 && i < 14) days[i].n++; }
+    const doing = b.cards.filter(c => kindOf(b, c) === 'doing').map(c => ({ card: c, age: now - (c.started != null ? c.started : c.entered) })).sort((x, y) => y.age - x.age);
+    return { count: done.length, median: pct(.5), p85: pct(.85), days, last14: days.reduce((s, d) => s + d.n, 0), doing,
+      blocked: b.cards.filter(c => !isDone(b, c) && openBlockers(b, c).length).length };
+  }
+
+  // ---------- Markdown, as data (the page builds DOM nodes from it, never HTML strings) ----------
+  function inline(s) {
+    const out = [];
+    const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>)]+)|(^|[\s(])#(\d+)\b/g;
+    let last = 0, m;
+    while ((m = re.exec(s))) {
+      const start = m.index + (m[7] !== undefined ? m[7].length : 0);
+      if (start > last) out.push({ t: 'text', v: s.slice(last, start) });
+      if (m[1]) out.push({ t: 'code', v: m[1].slice(1, -1) });
+      else if (m[2]) out.push({ t: 'b', v: m[2].slice(2, -2) });
+      else if (m[3]) out.push({ t: 'i', v: m[3].slice(1, -1) });
+      else if (m[4]) out.push({ t: 'a', v: m[4], href: m[5] });
+      else if (m[6]) out.push({ t: 'a', v: m[6], href: m[6] });
+      else out.push({ t: 'ref', id: +m[8] });
+      last = re.lastIndex;
+    }
+    if (last < s.length) out.push({ t: 'text', v: s.slice(last) });
+    return out;
+  }
+  const ITEM = /^\s*(?:[-*]|\d+\.)\s+(.*)$/, TASK = /^\[([ xX])\]\s+(.*)$/;
+  function parseMd(src) {
+    const lines = (src || '').split('\n'), blocks = [];
+    let i = 0, n = 0, m;
+    while (i < lines.length) {
+      const l = lines[i];
+      if (/^```/.test(l)) { const buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++; blocks.push({ t: 'code', v: buf.join('\n') }); continue; }
+      if (!l.trim()) { i++; continue; }
+      if ((m = /^(#{1,3})\s+(.*)$/.exec(l))) { blocks.push({ t: 'h', level: m[1].length, inl: inline(m[2]) }); i++; continue; }
+      if (ITEM.test(l)) {
+        const items = [], ordered = /^\s*\d+\./.test(l);
+        while (i < lines.length && (m = ITEM.exec(lines[i]))) {
+          const c = TASK.exec(m[1]);
+          items.push(c ? { check: c[1] !== ' ', n: n++, inl: inline(c[2]) } : { check: null, inl: inline(m[1]) });
+          i++;
+        }
+        blocks.push({ t: ordered ? 'ol' : 'ul', items });
+        continue;
+      }
+      const buf = [l]; i++;
+      while (i < lines.length && lines[i].trim() && !/^(```|#{1,3}\s)/.test(lines[i]) && !ITEM.test(lines[i])) buf.push(lines[i++]);
+      blocks.push({ t: 'p', inl: inline(buf.join(' ')) });
+    }
+    return blocks;
+  }
+  function checklist(body) {
+    let total = 0, done = 0;
+    for (const b of parseMd(body)) if (b.items) for (const it of b.items) if (it.check !== null) { total++; if (it.check) done++; }
+    return { total, done };
+  }
+  function toggleCheck(body, n) {
+    const lines = body.split('\n');
+    let fence = false, k = 0;
+    for (let i = 0; i < lines.length; i++) {
+      if (/^```/.test(lines[i])) { fence = !fence; continue; }
+      if (fence) continue;
+      const m = /^(\s*(?:[-*]|\d+\.)\s+\[)([ xX])(\]\s+.*)$/.exec(lines[i]);
+      if (!m) continue;
+      if (k++ === n) { lines[i] = m[1] + (m[2] === ' ' ? 'x' : ' ') + m[3]; break; }
+    }
+    return lines.join('\n');
+  }
+  function refs(text) {
+    const out = [], seen = new Set();
+    for (const m of (text || '').matchAll(/https?:\/\/[^\s<>)\]]+/g)) {
+      const url = m[0].replace(/[.,;:]+$/, '');
+      if (seen.has(url)) continue;
+      seen.add(url);
+      const g = /^https?:\/\/github\.com\/[^/]+\/([^/]+)\/(pull|issues)\/(\d+)/.exec(url);
+      let label;
+      if (g) label = (g[2] === 'pull' ? 'PR #' : 'Issue #') + g[3];
+      else { try { label = new URL(url).hostname.replace(/^www\./, ''); } catch (e) { continue; } }
+      out.push({ url, label });
+    }
+    return out;
+  }
+  function toMarkdown(b) {
+    const out = ['# ' + b.name, ''];
+    for (const col of b.columns) {
+      const w = wip(b, col);
+      out.push('## ' + col.name + ' (' + w.n + (w.limit != null ? '/' + w.limit : '') + ')', '');
+      for (const c of inCol(b, col.id)) {
+        const blk = openBlockers(b, c).map(x => '#' + x.id);
+        out.push('- [' + (col.kind === 'done' ? 'x' : ' ') + '] #' + c.id + ' ' + c.title + c.labels.map(l => ' `' + l + '`').join('') + (blk.length ? ' (blocked by ' + blk.join(', ') + ')' : ''));
+      }
+      if (!w.n) out.push('_Nothing here._');
+      out.push('');
+    }
+    return out.join('\n');
+  }
+  function matches(b, card, words, readyOnly) {
+    if (readyOnly && openBlockers(b, card).length) return false;
+    if (!words.length) return true;
+    const hay = ('#' + card.id + ' ' + card.title + ' ' + card.labels.join(' ') + ' ' + card.body).toLowerCase();
+    return words.every(w => hay.includes(w));
+  }
+
+  function sample(now) {
+    const b = newBoard('Shop web', now - 20 * DAY);
+    const [backlog, next, doing, review, done] = b.columns;
+    const mk = (col, title, daysAgo, opt) => {
+      const o = opt || {}, created = now - (o.created || daysAgo + 2) * DAY;
+      const c = addCard(b, backlog.id, title, created);
+      c.body = o.body || '';
+      if (col.kind !== 'todo' || col === next) {
+        if (col !== next) { stamp(b, c, doing, now - (o.started || daysAgo + 1) * DAY); }
+        if (col !== doing) stamp(b, c, col, now - daysAgo * DAY);
+      }
+      return c;
+    };
+    mk(done, 'Set up CI for pull requests #infra', 12, { started: 13 });
+    mk(done, 'Product list page #ui', 10, { started: 13 });
+    mk(done, 'Cart reducer and tests', 8, { started: 9.5 });
+    mk(done, 'Fix price rounding on totals #bug', 6, { started: 6.4 });
+    mk(done, 'Address form validation #ui', 4, { started: 7 });
+    mk(done, 'Upgrade to React 19 #infra', 2, { started: 3 });
+    mk(done, 'Empty cart state #ui', 1, { started: 1.6 });
+    const api = mk(doing, 'Payment API client #api', 6, { started: 6, body: 'Wraps the provider SDK so the rest of the app never imports it.\n\n- [x] Create payment intent\n- [x] Confirm and poll status\n- [ ] Map provider errors to our error codes\n- [ ] Retry on `429`\n\nhttps://github.com/acme/shop-web/pull/128' });
+    mk(doing, 'Checkout page layout #ui', 1, { started: 1 });
+    mk(doing, 'Flaky test in cart.spec.ts #bug', 0.2, { started: 0.2, body: 'Fails about one run in five on CI.\n\n```\nexpect(received).toBe(expected)\nExpected: 2\nReceived: 1\n```' });
+    mk(review, 'Shipping cost calculator', 2, { started: 4, body: 'https://github.com/acme/shop-web/pull/131' });
+    const pay = mk(next, 'Payment step in checkout #ui', 3);
+    const mail = mk(next, 'Order confirmation email #api', 2);
+    mk(next, 'Loading skeletons for product list #ui', 1);
+    const hist = mk(backlog, 'Order history page', 0, { created: 9 });
+    mk(backlog, 'Dark mode', 0, { created: 15 });
+    mk(backlog, 'Saved addresses', 0, { created: 7 });
+    addBlocker(b, pay.id, api.id);
+    addBlocker(b, mail.id, pay.id);
+    addBlocker(b, hist.id, mail.id);
+    return b;
+  }
+
+  return { DAY, newBoard, addCard, moveCard, deleteCard, openBlockers, blocks, wouldCycle, addBlocker, wip, age, dur, flow, inline, parseMd, checklist, toggleCheck, refs, toMarkdown, matches, splitTitle, sample, colOf, kindOf, isDone, cardById, inCol, rid };
+})();
+if (typeof module !== 'undefined') module.exports = FB;
+
+/*ui*/
+if (typeof document !== 'undefined') (() => {
+  'use strict';
+  const KEY = 'flow-board:v1';
+  const $ = id => document.getElementById(id);
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  $('modk').textContent = $('modk2').textContent = mac ? '⌘K' : 'Ctrl K';
+
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const k in (attrs || {})) {
+      const v = attrs[k];
+      if (v === false || v == null) continue;
+      if (k === 'class') el.className = v;
+      else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+    return el;
+  }
+
+  // ---------- state ----------
+  let store, memoryOnly = false;
+  const ui = { sel: null, selCol: null, query: '', ready: false, adding: null, detail: null, editing: false };
+  const undoStack = [];
+  function load() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (raw && raw.v === 1 && Array.isArray(raw.boards) && raw.boards.length) return raw;
+    } catch (e) { memoryOnly = true; }
+    const b = FB.sample(Date.now());
+    return { v: 1, boards: [b], current: b.id, sample: true };
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(store)); memoryOnly = false; } catch (e) { memoryOnly = true; }
+    $('saved').textContent = memoryOnly ? 'Not saved: this browser blocks storage' : 'Saved in this browser';
+  }
+  const board = () => store.boards.find(b => b.id === store.current) || store.boards[0];
+  function commit(fn) {
+    const before = JSON.stringify(store);
+    const r = fn(board());
+    if (r === false) return false;
+    undoStack.push(before);
+    if (undoStack.length > 80) undoStack.shift();
+    save(); render();
+    if (ui.detail != null) renderDetail();
+    return r === undefined ? true : r;
+  }
+  function undo() {
+    const prev = undoStack.pop();
+    if (!prev) return toast('Nothing to undo');
+    store = JSON.parse(prev);
+    save(); render();
+    if (ui.detail != null) { if (FB.cardById(board(), ui.detail)) renderDetail(); else closeDetail(); }
+    toast('Undone');
+  }
+
+  let toastTimer;
+  function toast(text, withUndo) {
+    $('t-text').textContent = text;
+    $('t-undo').hidden = !withUndo;
+    $('toast').hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { $('toast').hidden = true; }, withUndo ? 6000 : 3200);
+  }
+  $('t-undo').addEventListener('click', () => { $('toast').hidden = true; undo(); });
+
+  // ---------- board ----------
+  const words = () => ui.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const visible = col => { const b = board(), w = words(); return FB.inCol(b, col.id).filter(c => FB.matches(b, c, w, ui.ready)); };
+  const hue = s => { let x = 0; for (const ch of s) x = (x * 31 + ch.charCodeAt(0)) % 360; return x; };
+  const label = l => h('span', { class: 'pill lab', style: '--h:' + hue(l) }, l);
+
+  function cardEl(b, c, now) {
+    const open = FB.openBlockers(b, c), blk = FB.blocks(b, c).filter(x => !FB.isDone(b, x)), done = FB.isDone(b, c);
+    const cl = FB.checklist(c.body), kind = FB.kindOf(b, c), a = FB.age(c, now);
+    const stale = kind === 'doing' && a >= b.staleDays * FB.DAY;
+    const el = h('article', { class: 'card' + (c.id === ui.sel ? ' sel' : '') + (open.length ? ' blocked' : '') + (done ? ' isdone' : ''), 'data-id': c.id, tabindex: c.id === ui.sel ? 0 : -1, draggable: 'true',
+      'aria-label': '#' + c.id + ' ' + c.title + (open.length ? ', blocked by ' + open.map(x => '#' + x.id).join(' ') : '') },
+      h('span', { class: 'cid' }, '#' + c.id), h('span', { class: 'title' }, c.title));
+    const meta = h('div', { class: 'meta' });
+    if (open.length) meta.append(h('span', { class: 'pill bad', title: open.map(x => '#' + x.id + ' ' + x.title).join('\n') }, 'Blocked by ' + open.map(x => '#' + x.id).join(' ')));
+    if (blk.length && !done) meta.append(h('span', { class: 'pill warn', title: blk.map(x => '#' + x.id + ' ' + x.title).join('\n') }, 'Blocks ' + blk.map(x => '#' + x.id).join(' ')));
+    for (const l of c.labels) meta.append(label(l));
+    if (cl.total) meta.append(h('span', { class: 'pill' + (cl.done === cl.total ? ' good' : '') }, '☑ ' + cl.done + '/' + cl.total));
+    for (const r of FB.refs(c.body).slice(0, 2)) meta.append(h('a', { class: 'pill', href: r.url, target: '_blank', rel: 'noopener noreferrer', tabindex: -1 }, r.label + ' ↗'));
+    if (!done && kind === 'doing') meta.append(h('span', { class: 'pill' + (stale ? ' warn' : ''), title: 'Time in this column' + (stale ? ', longer than ' + b.staleDays + ' days' : '') }, FB.dur(a)));
+    if (meta.childNodes.length) el.append(meta);
+    return el;
+  }
+
+  function render() {
+    const b = board(), now = Date.now(), cols = $('cols');
+    if (!b.columns.some(c => c.id === ui.selCol)) ui.selCol = b.columns[0] && b.columns[0].id;
+    if (ui.sel != null && !FB.cardById(b, ui.sel)) ui.sel = null;
+    const sel = $('board');
+    sel.textContent = '';
+    for (const x of store.boards) sel.append(h('option', { value: x.id, selected: x.id === b.id }, x.name));
+    $('ready').setAttribute('aria-pressed', String(ui.ready));
+    const scroll = {};
+    for (const l of cols.querySelectorAll('.list')) scroll[l.dataset.col] = l.scrollTop;
+    const sx = cols.scrollLeft;
+    cols.textContent = '';
+    b.columns.forEach((col, i) => {
+      const w = FB.wip(b, col), cards = visible(col), hidden = w.n - cards.length;
+      const list = h('div', { class: 'list', 'data-col': col.id, role: 'list' });
+      for (const c of cards) list.append(cardEl(b, c, now));
+      if (!cards.length) list.append(h('div', { class: 'none' }, w.n ? 'No card matches the filter' : 'Empty'));
+      const sec = h('section', { class: 'col' + (col.id === ui.selCol ? ' cur' : '') + (w.over ? ' over' : w.full ? ' full' : ''), 'data-col': col.id, 'aria-label': col.name },
+        h('div', { class: 'colhead' },
+          h('button', { class: 'colname', type: 'button', title: 'Column settings', onclick: () => openColumn(col.id) }, col.name),
+          h('span', { class: 'num', title: w.limit != null ? (w.over ? 'Over the WIP limit' : 'Cards / WIP limit') : 'Cards' }, w.n + (w.limit != null ? '/' + w.limit : '') + (hidden ? ' · ' + hidden + ' hidden' : ''))),
+        list);
+      if (ui.adding === col.id) {
+        const input = h('input', { id: 'addin', placeholder: 'Card title, #label', 'aria-label': 'New card in ' + col.name, autocomplete: 'off' });
+        sec.append(h('div', { class: 'addbox' }, input, h('span', { class: 'hint' }, 'Enter adds another · Esc stops')));
+      } else sec.append(h('button', { class: 'add', type: 'button', onclick: () => startAdd(col.id) }, '+ Add card', i < 9 ? h('span', { class: 'hint', style: 'float:right' }, String(i + 1)) : null));
+      cols.append(sec);
+    });
+    cols.scrollLeft = sx;
+    for (const l of cols.querySelectorAll('.list')) if (scroll[l.dataset.col]) l.scrollTop = scroll[l.dataset.col];
+    const addin = $('addin');
+    if (addin) addin.focus();
+    else if (!document.querySelector('dialog[open]') && document.activeElement !== $('q')) focusSel();
+  }
+  function focusSel() {
+    const el = ui.sel != null && $('cols').querySelector('.card[data-id="' + ui.sel + '"]');
+    if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+    else if (document.activeElement && document.activeElement !== document.body && !document.activeElement.closest('dialog')) document.activeElement.blur();
+  }
+
+  // ---------- actions ----------
+  const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+  function select(id) {
+    const c = FB.cardById(board(), id);
+    if (!c) return;
+    ui.sel = id; ui.selCol = c.col;
+    render();
+  }
+  function nav(dx, dy) {
+    const b = board();
+    let ci = Math.max(0, b.columns.findIndex(c => c.id === ui.selCol));
+    const list = visible(b.columns[ci]);
+    let idx = list.findIndex(c => c.id === ui.sel);
+    if (dx) {
+      ci = clamp(ci + dx, 0, b.columns.length - 1);
+      const nl = visible(b.columns[ci]);
+      ui.selCol = b.columns[ci].id;
+      ui.sel = nl.length ? nl[clamp(idx, 0, nl.length - 1)].id : null;
+    } else if (list.length) {
+      idx = idx < 0 ? (dy > 0 ? 0 : list.length - 1) : clamp(idx + dy, 0, list.length - 1);
+      ui.sel = list[idx].id;
+    }
+    render();
+  }
+  function warnAfterMove(b, card) {
+    const col = FB.colOf(b, card), w = FB.wip(b, col), open = FB.openBlockers(b, card);
+    if (col.kind === 'doing' && open.length) toast('#' + card.id + ' is still blocked by ' + open.map(x => '#' + x.id).join(' '), true);
+    else if (w.over) toast(col.name + ' is over its WIP limit (' + w.n + '/' + w.limit + ')', true);
+  }
+  function moveTo(id, colId, index) {
+    let moved;
+    commit(b => { const from = FB.cardById(b, id).col; FB.moveCard(b, id, colId, index, Date.now()); moved = from !== colId; });
+    ui.sel = id; ui.selCol = colId;
+    render();
+    if (moved) warnAfterMove(board(), FB.cardById(board(), id));
+  }
+  function moveSel(dx, dy) {
+    const b = board(), card = FB.cardById(b, ui.sel);
+    if (!card) return;
+    const ci = b.columns.findIndex(c => c.id === card.col);
+    if (dx) {
+      const ti = clamp(ci + dx, 0, b.columns.length - 1);
+      if (ti === ci) return;
+      const idx = visible(b.columns[ci]).findIndex(c => c.id === card.id);
+      moveTo(card.id, b.columns[ti].id, Math.min(idx, FB.inCol(b, b.columns[ti].id).length));
+    } else {
+      const vis = visible(b.columns[ci]), i = vis.findIndex(c => c.id === card.id), other = vis[i + dy];
+      if (!other) return;
+      const full = FB.inCol(b, card.col).filter(c => c.id !== card.id);
+      moveTo(card.id, card.col, full.indexOf(other) + (dy > 0 ? 1 : 0));
+    }
+  }
+  function startAdd(colId) { ui.adding = colId; ui.selCol = colId; render(); }
+  function stopAdd() { if (ui.adding) { ui.adding = null; render(); } }
+  function removeCard(id) {
+    const b = board(), c = FB.cardById(b, id);
+    if (!c) return;
+    const list = visible(FB.colOf(b, c)), i = list.findIndex(x => x.id === id), next = list[i + 1] || list[i - 1];
+    if (ui.detail === id) closeDetail();
+    ui.sel = next ? next.id : null;
+    commit(bd => FB.deleteCard(bd, id));
+    toast('Deleted #' + id + ' ' + c.title, true);
+  }
+  function block(id, blocker) {
+    const r = FB.addBlocker(JSON.parse(JSON.stringify(board())), id, blocker);
+    if (r === 'cycle') return toast('That would make a loop: #' + blocker + ' already waits on #' + id);
+    if (r === 'self') return toast('A card cannot block itself');
+    if (r === 'dup') return toast('#' + blocker + ' already blocks #' + id);
+    if (r !== 'ok') return;
+    commit(b => { FB.addBlocker(b, id, blocker); });
+    toast('#' + id + ' is now blocked by #' + blocker, true);
+  }
+
+  // ---------- board events ----------
+  const cols = $('cols');
+  cols.addEventListener('click', e => {
+    if (e.target.closest('a')) return;
+    const card = e.target.closest('.card');
+    if (card) { ui.sel = +card.dataset.id; ui.selCol = FB.cardById(board(), ui.sel).col; render(); openDetail(ui.sel); return; }
+    const col = e.target.closest('.col');
+    if (col && !e.target.closest('button, input') && ui.selCol !== col.dataset.col) { ui.selCol = col.dataset.col; ui.sel = null; render(); }
+  });
+  cols.addEventListener('keydown', e => {
+    if (e.target.id !== 'addin') return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const v = e.target.value;
+      if (!v.trim()) return stopAdd();
+      let made;
+      commit(b => { made = FB.addCard(b, ui.adding, v, Date.now()); return made ? undefined : false; });
+      if (made) { ui.sel = made.id; render(); const w = FB.wip(board(), FB.colOf(board(), made)); if (w.over) toast(FB.colOf(board(), made).name + ' is over its WIP limit (' + w.n + '/' + w.limit + ')'); }
+    } else if (e.key === 'Escape') { e.preventDefault(); stopAdd(); }
+    e.stopPropagation();
+  });
+  cols.addEventListener('focusout', e => { if (e.target.id === 'addin') setTimeout(() => { if (document.activeElement && document.activeElement.id !== 'addin') stopAdd(); }, 0); });
+
+  let dragId = null;
+  const clearMarks = () => { for (const m of cols.querySelectorAll('.mark')) m.remove(); for (const l of cols.querySelectorAll('.list.drop')) l.classList.remove('drop'); };
+  function dropIndex(list, y) {
+    const els = [...list.querySelectorAll('.card:not(.dragging)')];
+    let i = els.findIndex(el => { const r = el.getBoundingClientRect(); return y < r.top + r.height / 2; });
+    return { els, i: i < 0 ? els.length : i };
+  }
+  cols.addEventListener('dragstart', e => {
+    const card = e.target.closest && e.target.closest('.card');
+    if (!card) return;
+    dragId = +card.dataset.id;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', '#' + dragId);
+    setTimeout(() => card.classList.add('dragging'), 0);
+  });
+  cols.addEventListener('dragover', e => {
+    const col = e.target.closest('.col');
+    if (dragId == null || !col) return;
+    e.preventDefault();
+    const list = col.querySelector('.list');
+    clearMarks();
+    list.classList.add('drop');
+    const { els, i } = dropIndex(list, e.clientY);
+    const mark = h('div', { class: 'mark' });
+    if (els[i]) list.insertBefore(mark, els[i]); else list.append(mark);
+  });
+  cols.addEventListener('drop', e => {
+    const col = e.target.closest('.col');
+    if (dragId == null || !col) return;
+    e.preventDefault();
+    const b = board(), list = col.querySelector('.list'), { els, i } = dropIndex(list, e.clientY);
+    const full = FB.inCol(b, col.dataset.col).filter(c => c.id !== dragId);
+    const index = els[i] ? full.findIndex(c => c.id === +els[i].dataset.id) : full.length;
+    const id = dragId; dragId = null;
+    moveTo(id, col.dataset.col, index);
+  });
+  cols.addEventListener('dragend', () => { dragId = null; clearMarks(); render(); });
+
+  $('board').addEventListener('change', e => { store.current = e.target.value; ui.sel = null; ui.selCol = null; save(); render(); });
+  $('q').addEventListener('input', e => { ui.query = e.target.value; render(); });
+  $('q').addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.target.value = ''; ui.query = ''; e.target.blur(); render(); }
+    else if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); e.target.blur(); if (ui.sel == null || !visible(FB.colOf(board(), FB.cardById(board(), ui.sel))).some(c => c.id === ui.sel)) { const first = board().columns.map(visible).find(l => l.length); if (first) { ui.sel = first[0].id; ui.selCol = first[0].col; } } render(); }
+    e.stopPropagation();
+  });
+  const toggleReady = () => { ui.ready = !ui.ready; render(); toast(ui.ready ? 'Showing only cards that are not blocked' : 'Showing all cards'); };
+  $('ready').addEventListener('click', toggleReady);
+  $('b-flow').addEventListener('click', openFlow);
+  $('b-cmd').addEventListener('click', () => openPalette());
+  $('b-help').addEventListener('click', () => $('help').showModal());
+  for (const btn of document.querySelectorAll('[data-close]')) btn.addEventListener('click', () => btn.closest('dialog').close());
+  for (const d of document.querySelectorAll('dialog')) {
+    d.addEventListener('click', e => { if (e.target === d) d.close(); });
+    d.addEventListener('close', () => { if (!document.querySelector('dialog[open]')) focusSel(); });
+  }
+
+  document.addEventListener('keydown', e => {
+    const k = e.key;
+    if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'k') { e.preventDefault(); if ($('palette').open) $('palette').close(); else openPalette(); return; }
+    if (document.querySelector('dialog[open]')) return;
+    const t = e.target;
+    if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') return;
+    if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'z') { e.preventDefault(); return undo(); }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1], h: [-1, 0], l: [1, 0], k: [0, -1], j: [0, 1], H: [-1, 0], L: [1, 0], K: [0, -1], J: [0, 1] }[k];
+    if (dir) { e.preventDefault(); return (e.shiftKey ? moveSel : nav)(dir[0], dir[1]); }
+    if (/^[1-9]$/.test(k)) { const col = board().columns[+k - 1]; if (col) { e.preventDefault(); const l = visible(col); ui.selCol = col.id; ui.sel = l.length ? l[0].id : null; render(); } return; }
+    const has = ui.sel != null;
+    const act = {
+      n: () => startAdd(ui.selCol),
+      '/': () => { $('q').focus(); $('q').select(); },
+      '?': () => $('help').showModal(),
+      r: toggleReady, g: openFlow, u: undo,
+      Enter: () => has && openDetail(ui.sel),
+      e: () => has && openDetail(ui.sel, true),
+      b: () => has && openPalette('blocker', ui.sel),
+      d: () => { const done = board().columns.find(c => c.kind === 'done'); if (has && done && FB.cardById(board(), ui.sel).col !== done.id) moveTo(ui.sel, done.id, 0); },
+      x: () => has && removeCard(ui.sel), Delete: () => has && removeCard(ui.sel), Backspace: () => has && removeCard(ui.sel),
+      Escape: () => { if (ui.query || ui.ready) { ui.query = ''; $('q').value = ''; ui.ready = false; render(); } }
+    }[k];
+    if (act) { e.preventDefault(); act(); }
+  });
+
+  // ---------- card detail ----------
+  function mdNodes(blocks, cardId) {
+    const inl = parts => parts.map(p => p.t === 'code' ? h('code', null, p.v) : p.t === 'b' ? h('strong', null, p.v) : p.t === 'i' ? h('em', null, p.v)
+      : p.t === 'a' ? h('a', { href: p.href, target: '_blank', rel: 'noopener noreferrer' }, p.v)
+      : p.t === 'ref' ? refChip(p.id) : p.v);
+    return blocks.map(b => {
+      if (b.t === 'code') return h('pre', null, b.v);
+      if (b.t === 'h') return h('h' + (b.level + 3), null, inl(b.inl));
+      if (b.t === 'p') return h('p', null, inl(b.inl));
+      return h(b.t, null, b.items.map(it => it.check === null ? h('li', null, inl(it.inl))
+        : h('li', { class: 'task' }, h('label', null, h('input', { type: 'checkbox', checked: it.check, onchange: () => commit(bd => { const c = FB.cardById(bd, cardId); c.body = FB.toggleCheck(c.body, it.n); }) }), inl(it.inl)))));
+    });
+  }
+  function refChip(id) {
+    const c = FB.cardById(board(), id);
+    return c ? h('span', { class: 'ref', role: 'link', tabindex: 0, title: c.title, onclick: () => openDetail(id), onkeydown: e => { if (e.key === 'Enter') { e.stopPropagation(); openDetail(id); } } }, '#' + id) : '#' + id;
+  }
+  function openDetail(id, edit) {
+    if (!FB.cardById(board(), id)) return;
+    ui.detail = id; ui.editing = false;
+    renderDetail();
+    if (!$('detail').open) $('detail').showModal();
+    if (edit) setEditing(true); else $('d-close').focus();
+  }
+  function closeDetail() { if ($('detail').open) $('detail').close(); }
+  function setEditing(on) {
+    const c = FB.cardById(board(), ui.detail);
+    if (!c) return;
+    if (!on && ui.editing && $('d-body').value !== c.body) { const v = $('d-body').value; ui.editing = false; commit(b => { FB.cardById(b, ui.detail).body = v; }); }
+    ui.editing = on;
+    renderDetail();
+    if (on) { const ta = $('d-body'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } else $('d-edit').focus();
+  }
+  function renderDetail() {
+    const b = board(), c = FB.cardById(b, ui.detail);
+    if (!c) return closeDetail();
+    $('d-id').textContent = '#' + c.id;
+    const sel = $('d-col'); sel.textContent = '';
+    for (const col of b.columns) sel.append(h('option', { value: col.id, selected: col.id === c.col }, col.name));
+    if (document.activeElement !== $('d-title')) $('d-title').value = c.title;
+    if (document.activeElement !== $('d-labels')) $('d-labels').value = c.labels.join(' ');
+    $('d-view').hidden = ui.editing; $('d-body').hidden = !ui.editing;
+    $('d-edit').firstChild.textContent = ui.editing ? 'Done ' : 'Edit ';
+    $('d-edit').lastChild.textContent = ui.editing ? 'Esc' : 'e';
+    if (ui.editing) { if (document.activeElement !== $('d-body')) $('d-body').value = c.body; }
+    else { const v = $('d-view'); v.textContent = ''; const nodes = mdNodes(FB.parseMd(c.body), c.id); if (nodes.length) v.append(...nodes); else v.append(h('span', { class: 'empty' }, 'No notes yet. Press e to write some.')); }
+    const by = $('d-by'); by.textContent = '';
+    for (const id of c.blockedBy) {
+      const x = FB.cardById(b, id);
+      if (!x) continue;
+      const done = FB.isDone(b, x);
+      by.append(h('span', { class: 'pill ' + (done ? 'good' : 'bad') }, refChip(id), ' ' + x.title + (done ? ' (done)' : ''), h('button', { type: 'button', 'aria-label': 'Remove blocker #' + id, onclick: () => commit(bd => { const cc = FB.cardById(bd, c.id); cc.blockedBy = cc.blockedBy.filter(y => y !== id); }) }, '×')));
+    }
+    by.append(h('button', { type: 'button', onclick: () => openPalette('blocker', c.id) }, 'Add a blocker ', h('kbd', null, 'b')));
+    const bl = $('d-blocks'); bl.textContent = '';
+    const list = FB.blocks(b, c);
+    for (const x of list) bl.append(h('span', { class: 'pill' }, refChip(x.id), ' ' + x.title));
+    if (!list.length) bl.append(h('span', { class: 'hint' }, 'Nothing is waiting on this card.'));
+    const when = $('d-when'); when.textContent = '';
+    const now = Date.now(), fmt = t => new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    const row = (k, v) => when.append(h('dt', null, k), h('dd', null, v));
+    row('Created', fmt(c.created));
+    if (c.started != null) row('Started', fmt(c.started));
+    if (c.done != null) { row('Done', fmt(c.done)); row('Cycle time', FB.dur(c.done - (c.started != null ? c.started : c.created))); }
+    else row('In ' + FB.colOf(b, c).name + ' for', FB.dur(now - c.entered));
+  }
+  $('d-close').addEventListener('click', closeDetail);
+  $('detail').addEventListener('close', () => {
+    const c = FB.cardById(board(), ui.detail);
+    if (c && ui.editing && $('d-body').value !== c.body) { const v = $('d-body').value, id = ui.detail; ui.detail = null; commit(b => { FB.cardById(b, id).body = v; }); }
+    ui.detail = null; ui.editing = false;
+  });
+  $('detail').addEventListener('cancel', e => { if (ui.editing) { e.preventDefault(); setEditing(false); } });
+  $('detail').addEventListener('keydown', e => {
+    const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName);
+    if (e.target.id === 'd-body' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); return setEditing(false); }
+    if (e.key === 'Enter' && (e.target.id === 'd-title' || e.target.id === 'd-labels')) { e.preventDefault(); e.target.blur(); $('d-close').focus(); return; }
+    if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'e') { e.preventDefault(); setEditing(true); }
+    else if (e.key === 'b') { e.preventDefault(); openPalette('blocker', ui.detail); }
+  });
+  $('d-edit').addEventListener('click', () => setEditing(!ui.editing));
+  $('d-title').addEventListener('change', e => { const v = e.target.value.trim(); if (v) commit(b => { FB.cardById(b, ui.detail).title = v; }); else e.target.value = FB.cardById(board(), ui.detail).title; });
+  $('d-labels').addEventListener('change', e => { const v = [...new Set(e.target.value.toLowerCase().split(/[\s,#]+/).filter(Boolean))]; commit(b => { FB.cardById(b, ui.detail).labels = v; }); });
+  $('d-col').addEventListener('change', e => { const id = ui.detail; moveTo(id, e.target.value, null); });
+  $('d-del').addEventListener('click', () => removeCard(ui.detail));
+
+  // ---------- small dialogs ----------
+  function ask(title, text, value, okLabel) {
+    return new Promise(res => {
+      const d = $('ask');
+      $('a-t').textContent = title; $('a-text').textContent = text || ''; $('a-text').hidden = !text;
+      $('a-input').hidden = value == null; $('a-input').value = value || ''; $('a-ok').textContent = okLabel || 'OK';
+      d.returnValue = 'cancel';
+      d.addEventListener('close', () => res(d.returnValue === 'ok' ? (value == null ? true : $('a-input').value.trim()) : null), { once: true });
+      d.showModal();
+      if (value != null) { $('a-input').focus(); $('a-input').select(); }
+    });
+  }
+  let colEditing = null;
+  function openColumn(id) {
+    const b = board(), col = b.columns.find(c => c.id === id);
+    colEditing = id;
+    $('c-name').value = col.name; $('c-wip').value = col.wip == null ? '' : col.wip; $('c-kind').value = col.kind;
+    $('c-del').disabled = FB.inCol(b, id).length > 0 || b.columns.length < 2;
+    $('c-del').title = $('c-del').disabled ? 'Move its cards away first' : '';
+    $('colset').returnValue = 'cancel';
+    $('colset').showModal();
+    $('c-name').focus(); $('c-name').select();
+  }
+  $('colset').addEventListener('close', () => {
+    const v = $('colset').returnValue, id = colEditing;
+    if (v === 'cancel' || !id) return;
+    commit(b => {
+      const i = b.columns.findIndex(c => c.id === id), col = b.columns[i];
+      if (v === 'delete') { if (FB.inCol(b, id).length) return false; b.columns.splice(i, 1); return; }
+      col.name = $('c-name').value.trim() || col.name;
+      const n = parseInt($('c-wip').value, 10);
+      col.wip = n > 0 ? n : null;
+      col.kind = $('c-kind').value;
+      const j = v === 'left' ? i - 1 : v === 'right' ? i + 1 : i;
+      if (j !== i && j >= 0 && j < b.columns.length) { b.columns.splice(i, 1); b.columns.splice(j, 0, col); }
+    });
+  });
+
+  // ---------- flow ----------
+  function openFlow() {
+    const b = board(), now = Date.now(), f = FB.flow(b, now), body = $('f-body');
+    body.textContent = '';
+    const tile = (v, t) => h('div', { class: 'tile' }, h('b', null, v), h('span', null, t));
+    body.append(h('div', { class: 'tiles' },
+      tile(FB.dur(f.median), 'median cycle time'), tile(FB.dur(f.p85), '85% finish within'),
+      tile(String(f.last14), 'done in 14 days'), tile(String(f.doing.length), 'in progress now'), tile(String(f.blocked), 'blocked now')));
+    body.append(h('p', { class: 'hint' }, f.count ? 'Cycle time runs from the first move into an in-progress column until the card reaches Done. Based on ' + f.count + ' finished card' + (f.count === 1 ? '' : 's') + '.' : 'Finish a few cards to see cycle time here.'));
+    body.append(h('h3', null, 'Cards finished per day'));
+    const max = Math.max(1, ...f.days.map(d => d.n));
+    body.append(h('div', { class: 'bars', role: 'img', 'aria-label': 'Cards finished per day over the last 14 days: ' + f.days.map(d => d.n).join(', ') }, f.days.map(d => h('div', { class: d.n ? '' : 'zero', style: 'height:' + (d.n ? Math.round(d.n / max * 100) : 2) + '%', title: new Date(d.day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ': ' + d.n }, d.n ? h('span', null, String(d.n)) : null))));
+    const dl = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    body.append(h('div', { class: 'axis' }, h('span', null, dl(f.days[0].day)), h('span', null, 'today')));
+    body.append(h('h3', null, 'Aging work'));
+    if (!f.doing.length) body.append(h('p', { class: 'hint' }, 'Nothing is in progress.'));
+    else {
+      const scale = Math.max(f.p85 || 0, ...f.doing.map(d => d.age), FB.DAY);
+      body.append(h('ul', { class: 'aging' }, f.doing.map(d => {
+        const late = f.p85 != null && d.age > f.p85;
+        return h('li', { class: late ? 'late' : '', title: late ? 'Older than 85% of finished cards took' : '', onclick: () => { $('flow').close(); select(d.card.id); openDetail(d.card.id); } },
+          h('span', null, h('span', { class: 'cid' }, '#' + d.card.id + ' '), d.card.title, FB.openBlockers(b, d.card).length ? h('span', { class: 'pill bad', style: 'margin-left:6px' }, 'blocked') : null),
+          h('span', { class: 'track' }, h('span', { class: 'fill', style: 'display:block;width:' + Math.max(3, Math.round(d.age / scale * 100)) + '%' })),
+          h('span', { class: 't' }, FB.dur(d.age)));
+      })));
+      if (f.p85 != null) body.append(h('p', { class: 'hint' }, 'Red bars have been in progress longer than 85% of your finished cards took (' + FB.dur(f.p85) + ').'));
+    }
+    $('flow').showModal();
+  }
+
+  // ---------- files ----------
+  function download(name, text, type) {
+    const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  function copyText(text, what) {
+    const ok = () => toast(what + ' copied');
+    const fallback = () => { const ta = h('textarea', { style: 'position:fixed;opacity:0' }); ta.value = text; document.body.append(ta); ta.select(); try { document.execCommand('copy'); ok(); } catch (e) { toast('Could not copy'); } ta.remove(); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback); else fallback();
+  }
+  const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'board';
+  $('file').addEventListener('change', e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => {
+      try {
+        const data = JSON.parse(r.result);
+        const boards = (data && data.v === 1 && Array.isArray(data.boards) ? data.boards : [data]).filter(b => b && Array.isArray(b.columns) && Array.isArray(b.cards) && b.columns.length);
+        if (!boards.length) throw new Error('no boards');
+        commit(() => { for (const b of boards) { b.id = 'b' + FB.rid(); b.name = String(b.name || 'Imported board'); store.boards.push(b); } store.current = boards[0].id; });
+        toast('Imported ' + boards.length + ' board' + (boards.length === 1 ? '' : 's'), true);
+      } catch (err) { toast('That file is not a Flow Board backup'); }
+      e.target.value = '';
+    };
+    r.readAsText(f);
+  });
+
+  // ---------- command palette ----------
+  let pal = { mode: 'all', target: null, items: [], i: 0 };
+  function commands() {
+    const b = board(), out = [];
+    const add = (name, key, run) => out.push({ name, key, run });
+    for (const col of b.columns) add('New card in ' + col.name, col.id === ui.selCol ? 'n' : '', () => startAdd(col.id));
+    add(ui.ready ? 'Show all cards' : 'Show only ready cards', 'r', toggleReady);
+    add('Flow: cycle time and aging work', 'g', openFlow);
+    add('Undo', 'u', undo);
+    add('Keyboard shortcuts', '?', () => $('help').showModal());
+    add('Copy board as Markdown', '', () => copyText(FB.toMarkdown(board()), 'Markdown'));
+    add('Download board as Markdown', '', () => download(slug(b.name) + '.md', FB.toMarkdown(board()), 'text/markdown'));
+    add('Download backup (JSON, all boards)', '', () => download('flow-board-backup.json', JSON.stringify(store, null, 2), 'application/json'));
+    add('Import backup…', '', () => $('file').click());
+    add('Add column', '', async () => { const name = await ask('New column', '', 'New column', 'Add'); if (name) commit(bd => { bd.columns.splice(Math.max(0, bd.columns.length - 1), 0, { id: 'c' + FB.rid(), name, wip: null, kind: 'doing' }); }); });
+    add('Column settings: ' + (b.columns.find(c => c.id === ui.selCol) || b.columns[0]).name, '', () => openColumn(ui.selCol));
+    add('Days before in-progress work counts as stale: ' + b.staleDays, '', async () => { const v = await ask('Stale after', 'Cards in an in-progress column longer than this many days get an amber age.', String(b.staleDays), 'Save'); const n = parseInt(v, 10); if (n > 0) commit(bd => { bd.staleDays = n; }); });
+    add('New board', '', async () => { const name = await ask('New board', '', 'New board', 'Create'); if (name) { commit(() => { const nb = FB.newBoard(name, Date.now()); store.boards.push(nb); store.current = nb.id; }); ui.sel = null; ui.selCol = null; render(); } });
+    add('Rename board', '', async () => { const name = await ask('Rename board', '', b.name, 'Rename'); if (name) commit(bd => { bd.name = name; }); });
+    add('Delete board: ' + b.name, '', async () => { if (await ask('Delete "' + b.name + '"?', b.cards.length + ' card' + (b.cards.length === 1 ? '' : 's') + ' will go with it. You can undo right after.', null, 'Delete')) { commit(() => { store.boards = store.boards.filter(x => x.id !== b.id); if (!store.boards.length) store.boards.push(FB.newBoard('My board', Date.now())); store.current = store.boards[0].id; }); ui.sel = null; ui.selCol = null; render(); toast('Board deleted', true); } });
+    add('Load the sample board', '', () => { commit(() => { const s = FB.sample(Date.now()); s.name = 'Shop web (sample)'; store.boards.push(s); store.current = s.id; }); ui.sel = null; ui.selCol = null; render(); });
+    for (const x of store.boards) if (x.id !== b.id) add('Switch to board: ' + x.name, '', () => { store.current = x.id; ui.sel = null; ui.selCol = null; save(); render(); });
+    return out;
+  }
+  function openPalette(mode, target) {
+    if ($('palette').open) $('palette').close();
+    pal = { mode: mode || 'all', target: target == null ? null : target, items: [], i: 0 };
+    $('p-input').value = '';
+    $('p-input').placeholder = pal.mode === 'blocker' ? 'Which card blocks #' + target + '? Type a title or number' : 'Type a command, or a card title or number';
+    fillPalette();
+    $('palette').showModal();
+    $('p-input').focus();
+  }
+  function fillPalette() {
+    const b = board(), q = $('p-input').value.toLowerCase().replace(/^#/, '').trim(), ws = q.split(/\s+/).filter(Boolean);
+    const hit = s => ws.every(w => s.toLowerCase().includes(w));
+    let items = [];
+    if (pal.mode === 'blocker') {
+      const cur = FB.cardById(b, pal.target);
+      items = b.cards.filter(c => c.id !== pal.target && !FB.isDone(b, c) && !(cur && cur.blockedBy.includes(c.id)) && hit('#' + c.id + ' ' + c.id + ' ' + c.title))
+        .map(c => ({ name: '#' + c.id + ' ' + c.title, key: FB.colOf(b, c).name, run: () => block(pal.target, c.id) }));
+    } else {
+      items = commands().filter(c => hit(c.name));
+      if (ws.length) items = items.concat(b.cards.filter(c => hit('#' + c.id + ' ' + c.id + ' ' + c.title + ' ' + c.labels.join(' '))).slice(0, 30)
+        .map(c => ({ name: '#' + c.id + ' ' + c.title, key: FB.colOf(b, c).name, run: () => { select(c.id); openDetail(c.id); } })));
+      if (/^\d+$/.test(q)) items.sort((x, y) => (y.name.startsWith('#' + q + ' ') ? 1 : 0) - (x.name.startsWith('#' + q + ' ') ? 1 : 0));
+    }
+    pal.items = items; pal.i = clamp(pal.i, 0, Math.max(0, items.length - 1));
+    const ul = $('p-list'); ul.textContent = '';
+    items.forEach((it, i) => ul.append(h('li', { role: 'option', 'aria-selected': String(i === pal.i), onclick: () => runPalette(i), onmousemove: () => { if (pal.i !== i) { pal.i = i; markPalette(); } } }, h('span', null, it.name), it.key ? h('span', { class: 'k' }, it.key.length === 1 ? h('kbd', null, it.key) : it.key) : null)));
+    if (!items.length) ul.append(h('li', { class: 'hint' }, 'Nothing matches.'));
+  }
+  function markPalette() { [...$('p-list').children].forEach((li, i) => { li.setAttribute('aria-selected', String(i === pal.i)); if (i === pal.i) li.scrollIntoView({ block: 'nearest' }); }); }
+  function runPalette(i) { const it = pal.items[i]; if (!it) return; $('palette').close(); it.run(); }
+  $('p-input').addEventListener('input', () => { pal.i = 0; fillPalette(); });
+  $('p-input').addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); pal.i = clamp(pal.i + (e.key === 'ArrowDown' ? 1 : -1), 0, Math.max(0, pal.items.length - 1)); markPalette(); }
+    else if (e.key === 'Enter') { e.preventDefault(); runPalette(pal.i); }
+  });
+
+  // ---------- start ----------
+  store = load();
+  const first = board();
+  ui.selCol = (first.columns.find(c => c.kind === 'doing') || first.columns[0]).id;
+  const startList = FB.inCol(first, ui.selCol);
+  ui.sel = startList.length ? startList[0].id : null;
+  save(); render();
+  if (store.sample) { delete store.sample; save(); toast('This is a sample board. Press ? for the shortcuts, or open Commands to start a new board.'); }
+  setInterval(() => { if (!document.querySelector('dialog[open]') && !ui.adding && dragId == null && document.activeElement !== $('q')) render(); }, 10 * 60 * 1000);
+})();
+</script>
+</body>
+</html>
